@@ -10,84 +10,173 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// 1. Authorized User Credentials (Production mein Render Environment Variables use karein)
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@gmail.com";
+// Credentials & API Keys (Render Environment Variables se load honge)
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@example.com";
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "secret123";
 
-// Generated API Keys store karne ke liye Set (Temporary memory)
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
+const TINYFISH_API_KEY = process.env.TINYFISH_API_KEY || "";
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
+const TAVILY_API_KEY = process.env.TAVILY_API_KEY || "";
+
 const validApiKeys = new Set();
 
-// 2. Question & Answer Database
+// Local Q&A Database
 const qaDatabase = [
   { question: "tumhara naam kya hai", answer: "Mera naam Q&A API Bot hai." },
-  { question: "render kya hai", answer: "Render ek cloud platform hai jahan web apps aur APIs host ki jaati hain." },
-  { question: "hello", answer: "Namaste! Main aapki kya madad kar sakta hun?" },
-  { question: "api key kaise milegi", answer: "Sahi email aur password bhej kar /generate-key endpoint se API key prapt karein." }
+  { question: "render kya hai", answer: "Render ek cloud platform hai jahan web apps aur APIs host ki jaati hain." }
 ];
 
-// Endpoint 1: API Key Generate karne ke liye (Email & Password check ke saath)
+// --- AI & Search API Helper Functions ---
+
+// 1. OpenAI Call
+async function askOpenAI(question) {
+  if (!OPENAI_API_KEY) throw new Error("OpenAI key missing");
+  const response = await fetch("https://openai.com", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${OPENAI_API_KEY}`
+    },
+    body: JSON.stringify({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: question }]
+    })
+  });
+  const data = await response.json();
+  if (!response.ok || !data.choices?.?.message?.content) {
+    throw new Error("OpenAI failed");
+  }
+  return data.choices.message.content.trim();
+}
+
+// 2. TinyFish Call
+async function askTinyFish(question) {
+  if (!TINYFISH_API_KEY) throw new Error("TinyFish key missing");
+  const response = await fetch("https://tinyfish.io", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${TINYFISH_API_KEY}`
+    },
+    body: JSON.stringify({
+      messages: [{ role: "user", content: question }]
+    })
+  });
+  const data = await response.json();
+  const reply = data.choices?.?.message?.content || data.answer || data.response;
+  if (!response.ok || !reply) {
+    throw new Error("TinyFish failed");
+  }
+  return reply.trim();
+}
+
+// 3. Gemini Call
+async function askGemini(question) {
+  if (!GEMINI_API_KEY) throw new Error("Gemini key missing");
+  const url = `https://googleapis.com{GEMINI_API_KEY}`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: question }] }]
+    })
+  });
+  const data = await response.json();
+  const reply = data.candidates?.?.content?.parts?.?.text;
+  if (!response.ok || !reply) {
+    throw new Error("Gemini failed");
+  }
+  return reply.trim();
+}
+
+// 4. Tavily Search API Call (Direct AI Answer ke saath)
+async function askTavily(question) {
+  if (!TAVILY_API_KEY) throw new Error("Tavily key missing");
+  const response = await fetch("https://tavily.com", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      api_key: TAVILY_API_KEY,
+      query: question,
+      include_answer: true, // Tavily se direct short answer lene ke liye
+      search_depth: "basic"
+    })
+  });
+  const data = await response.json();
+  
+  // Agar direct answer mila to woh bhejenge, warna top search result ka snippet
+  const reply = data.answer || data.results?.?.content;
+  if (!response.ok || !reply) {
+    throw new Error("Tavily failed");
+  }
+  return reply.trim();
+}
+
+// --- API Endpoints ---
+
+// Endpoint 1: API Key Generate
 app.post('/generate-key', (req, res) => {
   const { email, password } = req.body;
-
-  if (!email || !password) {
-    return res.status(400).json({ success: false, message: "Email aur password dono zaroori hain." });
-  }
-
-  // Email aur Password match check
   if (email === ADMIN_EMAIL && password === ADMIN_PASSWORD) {
     const newKey = 'sk_live_' + crypto.randomBytes(16).toString('hex');
     validApiKeys.add(newKey);
-    return res.json({
-      success: true,
-      apiKey: newKey,
-      message: "API Key safaltapurvak generate ho gayi hai!"
-    });
-  } else {
-    return res.status(401).json({
-      success: false,
-      message: "Galat email ya password! API Key generate nahi ho sakti."
-    });
+    return res.json({ success: true, apiKey: newKey });
   }
+  return res.status(401).json({ success: false, message: "Galat email ya password!" });
 });
 
-// Endpoint 2: Question puchne ke liye (API Key validation ke saath)
-app.post('/ask', (req, res) => {
+// Endpoint 2: Ask Question (Local DB -> OpenAI -> TinyFish -> Gemini -> Tavily)
+app.post('/ask', async (req, res) => {
   const apiKey = req.headers['x-api-key'];
   const { question } = req.body;
 
-  // Check 1: API key valid hai ya nahi
   if (!apiKey || !validApiKeys.has(apiKey)) {
-    return res.status(403).json({
-      success: false,
-      message: "Invalid ya missing API Key! Kripya pehle valid key generate karein."
-    });
+    return res.status(403).json({ success: false, message: "Invalid ya missing API Key!" });
   }
-
-  // Check 2: Question bheja gaya hai ya nahi
   if (!question) {
-    return res.status(400).json({
-      success: false,
-      message: "Kripya koi question likhein."
-    });
+    return res.status(400).json({ success: false, message: "Kripya koi question likhein." });
   }
 
-  // Check 3: Question match karna (Case-insensitive aur extra spaces hatakar)
+  // Step 1: Local Database Check
   const cleanQuestion = question.trim().toLowerCase();
-  const matchedQA = qaDatabase.find(
-    (item) => item.question.toLowerCase() === cleanQuestion
-  );
+  const matchedQA = qaDatabase.find(item => item.question.toLowerCase() === cleanQuestion);
 
   if (matchedQA) {
-    return res.json({
-      success: true,
-      answer: matchedQA.answer
-    });
-  } else {
-    return res.status(404).json({
-      success: false,
-      message: "Maaf kijiyega, is sawal ka jawab database mein nahi mila."
-    });
+    return res.json({ success: true, source: "local_db", answer: matchedQA.answer });
   }
+
+  // Step 2: Sequential Fallback Loop
+  const providers = [
+    { name: "openai", fn: askOpenAI },
+    { name: "tinyfish", fn: askTinyFish },
+    { name: "gemini", fn: askGemini },
+    { name: "tavily", fn: askTavily }
+  ];
+
+  for (const provider of providers) {
+    try {
+      const answer = await provider.fn(question);
+      if (answer) {
+        // Answer milte hi loop ruk jayega aur response return hoga
+        return res.json({
+          success: true,
+          source: provider.name,
+          answer: answer
+        });
+      }
+    } catch (error) {
+      console.log(`${provider.name} fail hua, agle provider par ja rahe hain... (${error.message})`);
+    }
+  }
+
+  // Agar sabhi APIs fail ho jayein
+  return res.status(502).json({
+    success: false,
+    message: "Local database aur sabhi APIs (OpenAI, TinyFish, Gemini, Tavily) se answer nahi mil saka."
+  });
 });
 
 app.listen(PORT, () => {
