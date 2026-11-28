@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>API Key Q&A System</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; background: #f4f4f9; }
+    .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 20px; }
+    input, button { width: 100%; padding: 10px; margin: 8px 0; box-sizing: border-box; border-radius: 4px; border: 1px solid #ccc; }
+    button { background: #0066ff; color: white; border: none; font-weight: bold; cursor: pointer; }
+    button:hover { background: #0052cc; }
+    .output { background: #eef; padding: 10px; border-radius: 4px; word-break: break-all; margin-top: 10px; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+  <!-- Step 1: Generate API Key -->
+  <div class="card">
+    <h3>Step 1: API Key Generate Karein</h3>
+    <input type="email" id="email" placeholder="Email (e.g. admin@example.com)" value="admin@example.com">
+    <input type="password" id="password" placeholder="Password (e.g. secret123)" value="secret123">
+    <button onclick="generateKey()">Generate API Key</button>
+    <div id="keyResult" class="output" style="display:none;"></div>
+  </div>
+
+  <!-- Step 2: Ask Question -->
+  <div class="card">
+    <h3>Step 2: Sawal Puchein</h3>
+    <input type="text" id="apiKeyInput" placeholder="Yahan API Key paste karein">
+    <input type="text" id="questionInput" placeholder="Apna sawal likhein (e.g. render kya hai)">
+    <button onclick="askQuestion()">Get Answer</button>
+    <div id="answerResult" class="output" style="display:none;"></div>
+  </div>
+
+  <script>
+    async function generateKey() {
+      const email = document.getElementById('email').value;
+      const password = document.getElementById('password').value;
+      const resBox = document.getElementById('keyResult');
+
+      const response = await fetch('/generate-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      });
+      const data = await response.json();
+      
+      resBox.style.display = 'block';
+      if (data.success) {
+        resBox.innerText = "Generated Key: " + data.apiKey;
+        document.getElementById('apiKeyInput').value = data.apiKey; // Auto-fill
+      } else {
+        resBox.innerText = "Error: " + data.message;
+      }
+    }
+
+    async function askQuestion() {
+      const apiKey = document.getElementById('apiKeyInput').value;
+      const question = document.getElementById('questionInput').value;
+      const ansBox = document.getElementById('answerResult');
+
+      const response = await fetch('/ask', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey
+        },
+        body: JSON.stringify({ question })
+      });
+      const data = await response.json();
+
+      ansBox.style.display = 'block';
+      if (data.success) {
+        ansBox.innerText = "Answer: " + data.answer;
+      } else {
+        ansBox.innerText = "Error: " + data.message;
+      }
+    }
+  </script>
+
+</body>
+</html>
