@@ -10,28 +10,38 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Credentials & API Keys (Render Environment Variables se load honge)
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@example.com";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "secret123";
+// Credentials & API Keys (Trim extra spaces/newlines)
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || "admin@example.com").trim();
+const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "secret123").trim();
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
-const TINYFISH_API_KEY = process.env.TINYFISH_API_KEY || "";
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
-const TAVILY_API_KEY = process.env.TAVILY_API_KEY || "";
+const OPENAI_API_KEY = (process.env.OPENAI_API_KEY || "").trim();
+const TINYFISH_API_KEY = (process.env.TINYFISH_API_KEY || "").trim();
+const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
+const TAVILY_API_KEY = (process.env.TAVILY_API_KEY || "").trim();
 
 const validApiKeys = new Set();
 
-// Local Q&A Database
 const qaDatabase = [
   { question: "tumhara naam kya hai", answer: "Mera naam Q&A API Bot hai." },
   { question: "render kya hai", answer: "Render ek cloud platform hai jahan web apps aur APIs host ki jaati hain." }
 ];
 
-// --- AI & Search API Helper Functions ---
+// Safe Response Reader (HTML vs JSON handle karne ke liye)
+async function parseSafeResponse(response, providerName) {
+  const rawText = await response.text();
+  try {
+    const json = JSON.parse(rawText);
+    return { ok: response.ok, status: response.status, data: json };
+  } catch (e) {
+    // Agar HTML ya plain text aaya hai to uska status aur shuruat ke 80 characters dikhayein
+    const preview = rawText.replace(/\s+/g, ' ').slice(0, 80);
+    throw new Error(`HTTP ${response.status} (Not JSON): ${preview}`);
+  }
+}
 
 // 1. OpenAI Call
 async function askOpenAI(question) {
-  if (!OPENAI_API_KEY) throw new Error("OpenAI key missing");
+  if (!OPENAI_API_KEY) throw new Error("Key missing");
   const response = await fetch("https://openai.com", {
     method: "POST",
     headers: {
@@ -43,18 +53,18 @@ async function askOpenAI(question) {
       messages: [{ role: "user", content: question }]
     })
   });
-  const data = await response.json();
+  const { ok, status, data } = await parseSafeResponse(response, "OpenAI");
   const reply = data.choices?.at(0)?.message?.content;
-  if (!response.ok || !reply) {
-    throw new Error(data.error ? data.error.message : "OpenAI failed");
+  if (!ok || !reply) {
+    throw new Error(data.error?.message || `HTTP ${status}`);
   }
   return reply.trim();
 }
 
-// 2. TinyFish Call
+// 2. TinyFish Call (Apne TinyFish API docs ke hisaab se URL check karein)
 async function askTinyFish(question) {
-  if (!TINYFISH_API_KEY) throw new Error("TinyFish key missing");
-  const response = await fetch("https://tinyfish.io", {
+  if (!TINYFISH_API_KEY) throw new Error("Key missing");
+  const response = await fetch("https://tinyfish.ai", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -64,17 +74,17 @@ async function askTinyFish(question) {
       messages: [{ role: "user", content: question }]
     })
   });
-  const data = await response.json();
+  const { ok, status, data } = await parseSafeResponse(response, "TinyFish");
   const reply = data.choices?.at(0)?.message?.content || data.answer || data.response;
-  if (!response.ok || !reply) {
-    throw new Error("TinyFish failed");
+  if (!ok || !reply) {
+    throw new Error(`HTTP ${status}`);
   }
   return reply.trim();
 }
 
 // 3. Gemini Call
 async function askGemini(question) {
-  if (!GEMINI_API_KEY) throw new Error("Gemini key missing");
+  if (!GEMINI_API_KEY) throw new Error("Key missing");
   const url = `https://googleapis.com{GEMINI_API_KEY}`;
   const response = await fetch(url, {
     method: "POST",
@@ -83,38 +93,36 @@ async function askGemini(question) {
       contents: [{ parts: [{ text: question }] }]
     })
   });
-  const data = await response.json();
+  const { ok, status, data } = await parseSafeResponse(response, "Gemini");
   const reply = data.candidates?.at(0)?.content?.parts?.at(0)?.text;
-  if (!response.ok || !reply) {
-    throw new Error(data.error ? data.error.message : "Gemini failed");
+  if (!ok || !reply) {
+    throw new Error(data.error?.message || `HTTP ${status}`);
   }
   return reply.trim();
 }
 
 // 4. Tavily Search API Call
 async function askTavily(question) {
-  if (!TAVILY_API_KEY) throw new Error("Tavily key missing");
+  if (!TAVILY_API_KEY) throw new Error("Key missing");
   const response = await fetch("https://tavily.com", {
     method: "POST",
     headers: {
-      "Content-Type": "application/json"
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${TAVILY_API_KEY}`
     },
     body: JSON.stringify({
-      api_key: TAVILY_API_KEY,
       query: question,
       include_answer: true,
       search_depth: "basic"
     })
   });
-  const data = await response.json();
+  const { ok, status, data } = await parseSafeResponse(response, "Tavily");
   const reply = data.answer || data.results?.at(0)?.content;
-  if (!response.ok || !reply) {
-    throw new Error(data.detail || "Tavily failed");
+  if (!ok || !reply) {
+    throw new Error(data.detail || `HTTP ${status}`);
   }
   return reply.trim();
 }
-
-// --- API Endpoints ---
 
 // Endpoint 1: API Key Generate
 app.post('/generate-key', (req, res) => {
@@ -127,7 +135,7 @@ app.post('/generate-key', (req, res) => {
   return res.status(401).json({ success: false, message: "Galat email ya password!" });
 });
 
-// Endpoint 2: Ask Question (Local DB -> OpenAI -> TinyFish -> Gemini -> Tavily)
+// Endpoint 2: Ask Question
 app.post('/ask', async (req, res) => {
   const apiKey = req.headers['x-api-key'];
   const { question } = req.body;
@@ -139,7 +147,6 @@ app.post('/ask', async (req, res) => {
     return res.status(400).json({ success: false, message: "Kripya koi question likhein." });
   }
 
-  // Step 1: Local Database Check
   const cleanQuestion = question.trim().toLowerCase();
   const matchedQA = qaDatabase.find(item => item.question.toLowerCase() === cleanQuestion);
 
@@ -147,7 +154,6 @@ app.post('/ask', async (req, res) => {
     return res.json({ success: true, source: "local_db", answer: matchedQA.answer });
   }
 
-  // Step 2: Sequential Fallback Loop
   const providers = [
     { name: "openai", fn: askOpenAI },
     { name: "tinyfish", fn: askTinyFish },
@@ -168,7 +174,6 @@ app.post('/ask', async (req, res) => {
         });
       }
     } catch (error) {
-      console.log(`${provider.name} fail hua: ${error.message}`);
       errorDetails.push(`${provider.name}: ${error.message}`);
     }
   }
