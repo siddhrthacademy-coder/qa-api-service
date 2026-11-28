@@ -44,7 +44,7 @@ async function askOpenAI(question) {
     })
   });
   const data = await response.json();
-  const reply = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  const reply = data.choices?.at(0)?.message?.content;
   if (!response.ok || !reply) {
     throw new Error(data.error ? data.error.message : "OpenAI failed");
   }
@@ -65,7 +65,7 @@ async function askTinyFish(question) {
     })
   });
   const data = await response.json();
-  const reply = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || data.answer || data.response;
+  const reply = data.choices?.at(0)?.message?.content || data.answer || data.response;
   if (!response.ok || !reply) {
     throw new Error("TinyFish failed");
   }
@@ -84,7 +84,7 @@ async function askGemini(question) {
     })
   });
   const data = await response.json();
-  const reply = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+  const reply = data.candidates?.at(0)?.content?.parts?.at(0)?.text;
   if (!response.ok || !reply) {
     throw new Error(data.error ? data.error.message : "Gemini failed");
   }
@@ -107,7 +107,7 @@ async function askTavily(question) {
     })
   });
   const data = await response.json();
-  const reply = data.answer || (data.results && data.results[0] && data.results[0].content);
+  const reply = data.answer || data.results?.at(0)?.content;
   if (!response.ok || !reply) {
     throw new Error(data.detail || "Tavily failed");
   }
@@ -175,8 +175,7 @@ app.post('/ask', async (req, res) => {
 
   return res.status(502).json({
     success: false,
-    message: "Sabhi APIs fail ho gayin.",
-    errors: errorDetails
+    message: "Sabhi APIs fail ho gayin -> " + errorDetails.join(" | ")
   });
 });
 
