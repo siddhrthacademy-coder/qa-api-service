@@ -44,10 +44,11 @@ async function askOpenAI(question) {
     })
   });
   const data = await response.json();
-  if (!response.ok || !data.choices?.?.message?.content) {
+  const reply = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (!response.ok || !reply) {
     throw new Error("OpenAI failed");
   }
-  return data.choices.message.content.trim();
+  return reply.trim();
 }
 
 // 2. TinyFish Call
@@ -64,7 +65,7 @@ async function askTinyFish(question) {
     })
   });
   const data = await response.json();
-  const reply = data.choices?.?.message?.content || data.answer || data.response;
+  const reply = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || data.answer || data.response;
   if (!response.ok || !reply) {
     throw new Error("TinyFish failed");
   }
@@ -83,14 +84,14 @@ async function askGemini(question) {
     })
   });
   const data = await response.json();
-  const reply = data.candidates?.?.content?.parts?.?.text;
+  const reply = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
   if (!response.ok || !reply) {
     throw new Error("Gemini failed");
   }
   return reply.trim();
 }
 
-// 4. Tavily Search API Call (Direct AI Answer ke saath)
+// 4. Tavily Search API Call
 async function askTavily(question) {
   if (!TAVILY_API_KEY) throw new Error("Tavily key missing");
   const response = await fetch("https://tavily.com", {
@@ -101,14 +102,12 @@ async function askTavily(question) {
     body: JSON.stringify({
       api_key: TAVILY_API_KEY,
       query: question,
-      include_answer: true, // Tavily se direct short answer lene ke liye
+      include_answer: true,
       search_depth: "basic"
     })
   });
   const data = await response.json();
-  
-  // Agar direct answer mila to woh bhejenge, warna top search result ka snippet
-  const reply = data.answer || data.results?.?.content;
+  const reply = data.answer || (data.results && data.results[0] && data.results[0].content);
   if (!response.ok || !reply) {
     throw new Error("Tavily failed");
   }
@@ -160,7 +159,6 @@ app.post('/ask', async (req, res) => {
     try {
       const answer = await provider.fn(question);
       if (answer) {
-        // Answer milte hi loop ruk jayega aur response return hoga
         return res.json({
           success: true,
           source: provider.name,
@@ -172,7 +170,6 @@ app.post('/ask', async (req, res) => {
     }
   }
 
-  // Agar sabhi APIs fail ho jayein
   return res.status(502).json({
     success: false,
     message: "Local database aur sabhi APIs (OpenAI, TinyFish, Gemini, Tavily) se answer nahi mil saka."
