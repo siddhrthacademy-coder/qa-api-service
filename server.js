@@ -46,7 +46,7 @@ async function askOpenAI(question) {
   const data = await response.json();
   const reply = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
   if (!response.ok || !reply) {
-    throw new Error("OpenAI failed");
+    throw new Error(data.error ? data.error.message : "OpenAI failed");
   }
   return reply.trim();
 }
@@ -86,7 +86,7 @@ async function askGemini(question) {
   const data = await response.json();
   const reply = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
   if (!response.ok || !reply) {
-    throw new Error("Gemini failed");
+    throw new Error(data.error ? data.error.message : "Gemini failed");
   }
   return reply.trim();
 }
@@ -109,7 +109,7 @@ async function askTavily(question) {
   const data = await response.json();
   const reply = data.answer || (data.results && data.results[0] && data.results[0].content);
   if (!response.ok || !reply) {
-    throw new Error("Tavily failed");
+    throw new Error(data.detail || "Tavily failed");
   }
   return reply.trim();
 }
@@ -155,6 +155,8 @@ app.post('/ask', async (req, res) => {
     { name: "tavily", fn: askTavily }
   ];
 
+  const errorDetails = [];
+
   for (const provider of providers) {
     try {
       const answer = await provider.fn(question);
@@ -166,13 +168,15 @@ app.post('/ask', async (req, res) => {
         });
       }
     } catch (error) {
-      console.log(`${provider.name} fail hua, agle provider par ja rahe hain... (${error.message})`);
+      console.log(`${provider.name} fail hua: ${error.message}`);
+      errorDetails.push(`${provider.name}: ${error.message}`);
     }
   }
 
   return res.status(502).json({
     success: false,
-    message: "Local database aur sabhi APIs (OpenAI, TinyFish, Gemini, Tavily) se answer nahi mil saka."
+    message: "Sabhi APIs fail ho gayin.",
+    errors: errorDetails
   });
 });
 
